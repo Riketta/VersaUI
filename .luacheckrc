@@ -28,6 +28,7 @@ files["VersaUI"] = {
 		"AnchorUtil",
 		"C_CVar",
 		"C_EditMode",
+		"C_NamePlate",
 		"C_Timer",
 		"ColorPickerFrame",
 		"issecretvalue",

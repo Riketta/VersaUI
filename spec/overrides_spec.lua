@@ -75,6 +75,42 @@ describe("bar texture resolution", function()
     end)
 end)
 
+describe("nameplate level regions", function()
+    it("collects the backdrop, level text and skull", function()
+        local icon, text, skull = {}, {}, {}
+        local regions = Overrides.GetNameplateLevelRegions({
+            playerLevelDiffIcon = icon,
+            playerLevelDiffText = text,
+            highLevelTexture = skull,
+        })
+        assert.equals(3, #regions)
+        assert.equals(icon, regions[1])
+        assert.equals(text, regions[2])
+        assert.equals(skull, regions[3])
+    end)
+
+    it("skips missing elements instead of erroring", function()
+        local text = {}
+        local regions = Overrides.GetNameplateLevelRegions({ playerLevelDiffText = text })
+        assert.equals(1, #regions)
+        assert.equals(text, regions[1])
+    end)
+
+    it("returns nothing without a level frame", function()
+        assert.equals(0, #Overrides.GetNameplateLevelRegions(nil))
+    end)
+
+    it("never collects the selection border", function()
+        local regions = Overrides.GetNameplateLevelRegions({
+            playerLevelDiffIcon = {},
+            playerLevelDiffText = {},
+            highLevelTexture = {},
+            selectedBorder = {},
+        })
+        assert.equals(3, #regions)
+    end)
+end)
+
 describe("mouse look speed cvar parsing", function()
     it("parses CVar strings into numbers", function()
         assert.equals(Overrides.ParseMouseSpeed("180", 90), 180)

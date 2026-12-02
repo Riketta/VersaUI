@@ -627,6 +627,87 @@ local function ApplyRoleIcon(hidden)
     end
 end
 
+-- === Nameplate level block ===
+
+--- Regions rendering a nameplate's level block: the indicator backdrop, the
+--- level number and the high-level skull, all children of PlayerLevelDiffFrame
+--- (Camelot/Blizzard_NamePlateLevelFrame.xml; the frame sits right of the
+--- health bar). The target/focus selection border (selectedBorder) lives in
+--- the same frame and is deliberately NOT part of this list, so hiding the
+--- level keeps the targeting highlight. Nil-guarded per element for flavors
+--- whose template differs.
+---@param levelFrame any|nil
+---@return any[]
+function Overrides.GetNameplateLevelRegions(levelFrame)
+    if levelFrame == nil then
+        return {}
+    end
+    local regions = {} ---@type any[]
+    local keys = { "playerLevelDiffIcon", "playerLevelDiffText", "highLevelTexture" }
+    for _, key in ipairs(keys) do
+        local region = levelFrame[key]
+        if region ~= nil then
+            regions[#regions + 1] = region
+        end
+    end
+    return regions
+end
+
+--- Cosmetic-only (SetAlpha), so this is safe during combat. The level block's
+--- driver (CompactUnitFrame_UpdatePlayerLevelDiff in
+--- Blizzard_UnitFrame/Shared/CompactUnitFrame.lua) writes the text, the
+--- skull/text shown state and the frame's own Show/Hide - never region alpha
+--- - so SetAlpha(0) survives every update (Hide() would be re-shown by the
+--- next one). NamePlateUnitFrameMixin:UpdateAnchors also reads the frame's
+--- GetPoint/GetWidth to reserve layout space next to the health bar, so the
+--- frame itself must stay shown; only its level-carrying regions go
+--- transparent. Forbidden plates (friendly players on this client render
+--- through Blizzard's secure ForbiddenNamePlate* variant) are skipped:
+--- every method except IsForbidden() errors on them from tainted code, so
+--- their level block is legally untouchable and only the built-in
+--- nameplateShowOnlyNameForFriendlyPlayerUnits CVar can suppress it.
+---@param unitFrame any|nil
+---@param hidden boolean
+local function ApplyNameplateLevelUnitFrame(unitFrame, hidden)
+    if unitFrame == nil then
+        return
+    end
+    if unitFrame.IsForbidden ~= nil and unitFrame:IsForbidden() then
+        return
+    end
+    local alpha = hidden and 0 or 1
+    for _, region in ipairs(Overrides.GetNameplateLevelRegions(unitFrame.PlayerLevelDiffFrame)) do
+        if region.SetAlpha ~= nil then
+            region:SetAlpha(alpha)
+        end
+    end
+    -- Non-classic nameplate styles render a second level element (LevelFrame
+    -- with LevelText/HighLevelTexture, driven by CompactUnitFrame_UpdateLevel,
+    -- which every shared callsite invokes before UpdatePlayerLevelDiff). No
+    -- selection border lives inside it, so the whole frame can carry the alpha.
+    local styleLevelFrame = unitFrame.LevelFrame
+    if styleLevelFrame ~= nil and styleLevelFrame.SetAlpha ~= nil then
+        styleLevelFrame:SetAlpha(alpha)
+    end
+end
+
+--- Applies the level-block hide to every currently visible nameplate via
+--- C_NamePlate.GetNamePlates() (each plate's UnitFrame carries the level
+--- elements). Plates created or reused later are covered by the
+--- UpdatePlayerLevelDiff post-hook, which fires on every Blizzard update.
+---@param hidden boolean
+local function ApplyNameplateLevelToAllPlates(hidden)
+    if C_NamePlate == nil or C_NamePlate.GetNamePlates == nil then
+        return
+    end
+    for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
+        local unitFrame = plate ~= nil and plate.UnitFrame or nil
+        if unitFrame ~= nil then
+            ApplyNameplateLevelUnitFrame(unitFrame, hidden)
+        end
+    end
+end
+
 -- === Unit-frame bar textures (health/mana replacement) ===
 
 local LSM_MEDIA_TYPE = "statusbar"
@@ -1270,6 +1351,29 @@ local function HookSpellBarSetPoint(id, bar)
     end)
 end
 
+--- Post-hooks the nameplate level driver. CompactUnitFrame_UpdatePlayerLevelDiff
+--- is a plain global from Blizzard_UnitFrame (Shared/CompactUnitFrame.lua), not a
+--- frame method, so one registration covers every pooled/reused plate; re-asserting
+--- in the same execution as Blizzard's update is what keeps the hide in place
+--- without any per-plate state. Guarded on existence like every other hook target
+--- (the function is shared across flavors but may be absent on some).
+local hookedUpdatePlayerLevelDiff = false
+local function HookNameplateLevelUpdates()
+    if hookedUpdatePlayerLevelDiff then
+        return
+    end
+    if _G["CompactUnitFrame_UpdatePlayerLevelDiff"] == nil then
+        return
+    end
+    hookedUpdatePlayerLevelDiff = true
+    hooksecurefunc(_G, "CompactUnitFrame_UpdatePlayerLevelDiff", function(frame)
+        if db == nil or not db.hideNameplateLevel then
+            return
+        end
+        ApplyNameplateLevelUnitFrame(frame, true)
+    end)
+end
+
 --- Wires every post-hook onto the live frame instances. Safe to call repeatedly
 --- (e.g. again on PLAYER_LOGIN for frames that may appear after Init).
 local function HookBlizzardFrames()
@@ -1312,6 +1416,7 @@ local function HookBlizzardFrames()
             petIndicator:SetAlpha(0)
         end
     end)
+    HookNameplateLevelUpdates()
 end
 
 --- On this client (camelot) the ToT health bar renders a few pixels tall
@@ -1345,7 +1450,7 @@ end
 
 ---@param id string one of Overrides.FEATURES, "petAurasOnTop", "barPadding", "mouseLookSpeed",
 ---"hidePvpIcon", "hideFocusAuras", "hideHitIndicator", "hideGroupIndicator", "hideRestLoop",
----"hideRoleIcon", "totBarNudge" or "barTexture"
+---"hideRoleIcon", "hideNameplateLevel", "totBarNudge" or "barTexture"
 function Overrides.ApplyFeature(id)
     if db == nil or guard == nil then
         return
@@ -1400,6 +1505,11 @@ function Overrides.ApplyFeature(id)
 
     if id == "hideRoleIcon" then
         ApplyRoleIcon(db.hideRoleIcon == true)
+        return
+    end
+
+    if id == "hideNameplateLevel" then
+        ApplyNameplateLevelToAllPlates(db.hideNameplateLevel == true)
         return
     end
 
@@ -1505,6 +1615,9 @@ function Overrides.ApplyAll()
     end
     if db.hideRoleIcon then
         ApplyRoleIcon(true)
+    end
+    if db.hideNameplateLevel then
+        ApplyNameplateLevelToAllPlates(true)
     end
     if db.barPadding.enabled then
         Overrides.ApplyFeature("barPadding")
