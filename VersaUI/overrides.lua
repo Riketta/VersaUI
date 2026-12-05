@@ -710,15 +710,11 @@ end
 
 -- === Cooldown viewer frames (Edit Mode: Tracked Bars/Buffs, Essential/Utility Cooldowns) ===
 
---- Atlas of the anonymous frame texture around every cooldown viewer icon. It
---- carries no parentKey (CooldownViewer.xml declares it inline in the OVERLAY
---- layer), so VersaUI identifies it by atlas instead.
-Overrides.COOLDOWN_VIEWER_OVERLAY_ATLAS = "UI-HUD-CoolDownManager-IconOverlay"
-
 --- The four Edit Mode cooldown tracker systems (Blizzard_CooldownViewer,
---- loaded on standard and camelot alike): icon items on Essential/Utility
---- Cooldowns and Tracked Buffs, bar items on Tracked Bars. Resolved by name at
---- runtime; nil-guarded for flavors where the viewer is absent.
+--- loaded on standard and camelot alike): Essential/Utility Cooldowns and
+--- Tracked Buffs render icon items, Tracked Bars renders bar items - all pooled
+--- children of the viewer frame, which carries no visuals of its own. Resolved
+--- by name at runtime; nil-guarded for flavors where the viewer is absent.
 local COOLDOWN_VIEWER_FRAME_NAMES = {
     "EssentialCooldownViewer",
     "UtilityCooldownViewer",
@@ -726,85 +722,96 @@ local COOLDOWN_VIEWER_FRAME_NAMES = {
     "BuffBarCooldownViewer",
 }
 
---- Picks the icon-frame overlay textures out of a region list. Only plain
---- Textures qualify: the MaskTexture rounding the icon shares the atlas API but
---- is not chrome. Regions without the accessors (or with another atlas) are
---- skipped, so the same selector serves every item template and flavor drift.
----@param regions any[]
----@return any[]
-function Overrides.SelectCooldownViewerFrameRegions(regions)
-    local selected = {} ---@type any[]
-    for _, region in ipairs(regions) do
-        if region.GetObjectType ~= nil and region.GetAtlas ~= nil and region:GetObjectType() == "Texture" then
-            if region:GetAtlas() == Overrides.COOLDOWN_VIEWER_OVERLAY_ATLAS then
-                selected[#selected + 1] = region
-            end
-        end
-    end
-    return selected
+--- A tracker goes fully transparent only while the toggle is on and Edit Mode
+--- is not active, so the systems stay visible and arrangeable while editing.
+---@param toggleOn boolean
+---@param isEditing boolean
+---@return boolean
+function Overrides.ShouldHideCooldownViewerFrame(toggleOn, isEditing)
+    return toggleOn and not isEditing
 end
 
---- Collects a frame's regions as an array. Guarded on the accessor, since the
---- icon items' Icon is a Texture (no GetRegions) while bar items nest theirs
---- in a Frame.
----@param frame any|nil
----@return any[]
-local function CollectFrameRegions(frame)
-    if frame == nil or frame.GetRegions == nil then
-        return {}
-    end
-    return { frame:GetRegions() }
+---@param viewer any
+---@return boolean
+local function IsCooldownViewerEditing(viewer)
+    return viewer.IsEditing ~= nil and viewer:IsEditing() == true
 end
 
---- Cosmetic-only (SetAlpha), so this is safe during combat. Nothing in
---- Blizzard_CooldownViewer writes alpha on the overlay or the bar background
---- (the item mixins set icon vertex colors, cooldown data and shown states;
---- Edit Mode's Opacity setting is frame-level alpha on the viewer, which
---- multiplies with region alpha), so SetAlpha(0) survives every refresh. Pooled
---- items keep their regions across release/reacquire, so one write per item
---- object sticks; the RefreshLayout post-hook covers items acquired later.
----@param item any|nil
----@param hidden boolean
-local function ApplyCooldownViewerItemFrame(item, hidden)
-    if item == nil then
-        return
+--- Secret-safe alpha read; nil when unreadable.
+---@param frame any
+---@return number|nil
+local function ReadFrameAlpha(frame)
+    if frame.GetAlpha == nil then
+        return nil
     end
-    local alpha = hidden and 0 or 1
-    local hosts = { item }
-    -- Bar items keep their icon and overlay inside an Icon subframe; icon items
-    -- carry the overlay directly (their Icon is a Texture, filtered above).
-    if item.Icon ~= nil and item.Icon.GetRegions ~= nil then
-        hosts[2] = item.Icon
+    local ok, alpha = pcall(frame.GetAlpha, frame)
+    if not ok or IsSecret(alpha) then
+        return nil
     end
-    for _, host in ipairs(hosts) do
-        for _, region in ipairs(Overrides.SelectCooldownViewerFrameRegions(CollectFrameRegions(host))) do
-            if region.SetAlpha ~= nil then
-                region:SetAlpha(alpha)
-            end
-        end
-    end
-    local bar = item.Bar
-    local barBackground = bar ~= nil and bar.BarBG or nil
-    if barBackground ~= nil and barBackground.SetAlpha ~= nil then
-        barBackground:SetAlpha(alpha)
-    end
+    return alpha
 end
 
----@param viewer any|nil
----@param hidden boolean
-local function ApplyCooldownViewerItems(viewer, hidden)
-    if viewer == nil or viewer.GetItemFrames == nil then
+---@param viewer any
+---@param mouseMotionEnabled boolean
+local function SetCooldownViewerItemMouseMotion(viewer, mouseMotionEnabled)
+    if viewer.GetItemFrames == nil then
         return
     end
     for _, item in ipairs(viewer:GetItemFrames()) do
-        ApplyCooldownViewerItemFrame(item, hidden)
+        if item.SetMouseMotionEnabled ~= nil then
+            item:SetMouseMotionEnabled(mouseMotionEnabled)
+        end
     end
 end
 
----@param hidden boolean
-local function ApplyCooldownViewerFramesToAll(hidden)
+--- Cosmetic (SetAlpha) plus a mouse-motion flag on unprotected item frames, so
+--- this is safe during combat. Everything a tracker draws (icons, frames,
+--- swipes, pandemic markers) is a child of the viewer, so frame-level alpha
+--- covers all of it at once. Item mouse motion is switched off because the
+--- items would otherwise become invisible tooltip hotspots
+--- (CooldownViewerItemMixin:SetTooltipsShown enables motion for tooltips).
+---@param viewer any
+local function HideCooldownViewerFrame(viewer)
+    viewer:SetAlpha(0)
+    SetCooldownViewerItemMouseMotion(viewer, false)
+end
+
+--- Hands the tracker back to Blizzard: Edit Mode's own Opacity setting when the
+--- viewer exposes its updater (that SetAlpha lands while the hide is off, so
+--- the SetAlpha post-hook lets it through), else full opacity. Item mouse
+--- motion returns to the viewer's tooltip setting.
+---@param viewer any
+local function RestoreCooldownViewerFrame(viewer)
+    local restored = false
+    if viewer.UpdateSystemSettingOpacity ~= nil then
+        restored = pcall(viewer.UpdateSystemSettingOpacity, viewer)
+    end
+    if not restored then
+        viewer:SetAlpha(1)
+    end
+    SetCooldownViewerItemMouseMotion(viewer, viewer.tooltipsShown ~= false)
+end
+
+---@param viewer any|nil
+local function ApplyCooldownViewerFrame(viewer)
+    if viewer == nil or (viewer.IsForbidden ~= nil and viewer:IsForbidden()) then
+        return
+    end
+    local hidden = db ~= nil
+        and Overrides.ShouldHideCooldownViewerFrame(
+            db.hideCooldownViewerFrames == true,
+            IsCooldownViewerEditing(viewer)
+        )
+    if hidden then
+        HideCooldownViewerFrame(viewer)
+    else
+        RestoreCooldownViewerFrame(viewer)
+    end
+end
+
+local function ApplyCooldownViewerFramesToAll()
     for _, name in ipairs(COOLDOWN_VIEWER_FRAME_NAMES) do
-        ApplyCooldownViewerItems(GlobalFrame(name), hidden)
+        ApplyCooldownViewerFrame(GlobalFrame(name))
     end
 end
 
@@ -1517,16 +1524,38 @@ local function HookBlizzardFrames()
         end
     end)
     HookNameplateLevelUpdates()
-    -- RefreshLayout is the single path that acquires pooled items
-    -- (CooldownViewerMixin:RefreshLayout), so re-asserting after it covers
-    -- every item created or reused after the toggle - in combat too, since the
-    -- writes are cosmetic SetAlpha calls.
     for _, name in ipairs(COOLDOWN_VIEWER_FRAME_NAMES) do
-        HookFrameMethod(GlobalFrame(name), "RefreshLayout", function(hookedViewer)
+        local viewer = GlobalFrame(name)
+        -- Blizzard writes the viewers' alpha on several paths (Edit Mode's
+        -- Opacity setting, the managed-frame system's AnimIn/Out when the action
+        -- bar override toggles). Chase every write back to 0 while the hide is
+        -- active; the equality check terminates the re-entry our own write
+        -- causes, and an unreadable alpha is left alone for the same reason.
+        HookFrameMethod(viewer, "SetAlpha", function(hookedViewer)
             if db == nil or not db.hideCooldownViewerFrames then
                 return
             end
-            ApplyCooldownViewerItems(hookedViewer, true)
+            if not Overrides.ShouldHideCooldownViewerFrame(true, IsCooldownViewerEditing(hookedViewer)) then
+                return
+            end
+            local alpha = ReadFrameAlpha(hookedViewer)
+            if alpha ~= nil and alpha ~= 0 then
+                hookedViewer:SetAlpha(0)
+            end
+        end)
+        -- RefreshLayout re-acquires the pooled items and re-enables their mouse
+        -- motion (OnAcquireItemFrame -> SetTooltipsShown); SetIsEditing flips
+        -- Edit Mode (and itself calls RefreshLayout). Re-run the full apply after
+        -- both so new items follow the hide and editing restores the trackers.
+        HookFrameMethod(viewer, "RefreshLayout", function(hookedViewer)
+            if db ~= nil and db.hideCooldownViewerFrames then
+                ApplyCooldownViewerFrame(hookedViewer)
+            end
+        end)
+        HookFrameMethod(viewer, "SetIsEditing", function(hookedViewer)
+            if db ~= nil and db.hideCooldownViewerFrames then
+                ApplyCooldownViewerFrame(hookedViewer)
+            end
         end)
     end
 end
@@ -1626,7 +1655,7 @@ function Overrides.ApplyFeature(id)
     end
 
     if id == "hideCooldownViewerFrames" then
-        ApplyCooldownViewerFramesToAll(db.hideCooldownViewerFrames == true)
+        ApplyCooldownViewerFramesToAll()
         return
     end
 
@@ -1737,7 +1766,7 @@ function Overrides.ApplyAll()
         ApplyNameplateLevelToAllPlates(true)
     end
     if db.hideCooldownViewerFrames then
-        ApplyCooldownViewerFramesToAll(true)
+        ApplyCooldownViewerFramesToAll()
     end
     if db.barPadding.enabled then
         Overrides.ApplyFeature("barPadding")
@@ -1882,6 +1911,67 @@ function Overrides.DumpBarTextureDiagnostics()
                 maskSize
             )
         )
+    end
+end
+
+--- Prints the runtime facts about the cooldown viewers: whether each resolved
+--- and carries the three post-hooks, its Edit Mode state, alpha and protection,
+--- its item count and the first item's alpha. For diagnosing a toggle that
+--- appears to do nothing (hook misses, alpha writers we do not chase).
+--- Secret-safe: unreadable values print <secret>.
+function Overrides.DumpCooldownViewerDiagnostics()
+    ---@param object any|nil
+    ---@param method string
+    ---@return any
+    local function Call(object, method)
+        if object == nil or object[method] == nil then
+            return nil
+        end
+        local ok, result = pcall(object[method], object)
+        if not ok then
+            return nil
+        end
+        return result
+    end
+
+    ---@param value any
+    ---@return string
+    local function Describe(value)
+        if value == nil then
+            return "nil"
+        end
+        if IsSecret(value) then
+            return "<secret>"
+        end
+        return tostring(value)
+    end
+
+    local header = "|cffa335eeVersaUI:|r "
+    for _, name in ipairs(COOLDOWN_VIEWER_FRAME_NAMES) do
+        local viewer = GlobalFrame(name)
+        if viewer == nil then
+            print(header .. name .. ": frame missing")
+        else
+            local hooked = hookedFrames[viewer] or {}
+            local items = viewer.GetItemFrames ~= nil and viewer:GetItemFrames() or {}
+            local item = items[1]
+            print(
+                string.format(
+                    "%s%s: editing=%s alpha=%s protected=%s shown=%s items=%d hooks(alpha=%s refresh=%s editing=%s) item1Alpha=%s",
+                    header,
+                    name,
+                    tostring(IsCooldownViewerEditing(viewer)),
+                    Describe(ReadFrameAlpha(viewer)),
+                    Describe(Call(viewer, "IsProtected")),
+                    Describe(Call(viewer, "IsShown")),
+                    #items,
+                    tostring(hooked.SetAlpha == true),
+                    tostring(hooked.RefreshLayout == true),
+                    tostring(hooked.SetIsEditing == true),
+                    Describe(item ~= nil and ReadFrameAlpha(item) or nil)
+                )
+            )
+        end
     end
 end
 

@@ -371,7 +371,7 @@ local function CreateWindow()
     end)
     y = y - 30
 
-    local hideCooldownViewerFrames = CreateToggleRow("Transparent cooldown viewer frames", y)
+    local hideCooldownViewerFrames = CreateToggleRow("Transparent cooldown trackers", y)
     hideCooldownViewerFrames:SetChecked(db.hideCooldownViewerFrames == true)
     hideCooldownViewerFrames:SetScript("OnClick", function(self)
         db.hideCooldownViewerFrames = (self:GetChecked() == true)
@@ -528,6 +528,7 @@ function Panel.Init()
         if msg == "debug" then
             VersaUI.overrides.DumpSpellBarDiagnostics()
             VersaUI.overrides.DumpBarTextureDiagnostics()
+            VersaUI.overrides.DumpCooldownViewerDiagnostics()
             return
         end
         if frame:IsShown() then
