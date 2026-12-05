@@ -708,6 +708,106 @@ local function ApplyNameplateLevelToAllPlates(hidden)
     end
 end
 
+-- === Cooldown viewer frames (Edit Mode: Tracked Bars/Buffs, Essential/Utility Cooldowns) ===
+
+--- Atlas of the anonymous frame texture around every cooldown viewer icon. It
+--- carries no parentKey (CooldownViewer.xml declares it inline in the OVERLAY
+--- layer), so VersaUI identifies it by atlas instead.
+Overrides.COOLDOWN_VIEWER_OVERLAY_ATLAS = "UI-HUD-CoolDownManager-IconOverlay"
+
+--- The four Edit Mode cooldown tracker systems (Blizzard_CooldownViewer,
+--- loaded on standard and camelot alike): icon items on Essential/Utility
+--- Cooldowns and Tracked Buffs, bar items on Tracked Bars. Resolved by name at
+--- runtime; nil-guarded for flavors where the viewer is absent.
+local COOLDOWN_VIEWER_FRAME_NAMES = {
+    "EssentialCooldownViewer",
+    "UtilityCooldownViewer",
+    "BuffIconCooldownViewer",
+    "BuffBarCooldownViewer",
+}
+
+--- Picks the icon-frame overlay textures out of a region list. Only plain
+--- Textures qualify: the MaskTexture rounding the icon shares the atlas API but
+--- is not chrome. Regions without the accessors (or with another atlas) are
+--- skipped, so the same selector serves every item template and flavor drift.
+---@param regions any[]
+---@return any[]
+function Overrides.SelectCooldownViewerFrameRegions(regions)
+    local selected = {} ---@type any[]
+    for _, region in ipairs(regions) do
+        if region.GetObjectType ~= nil and region.GetAtlas ~= nil and region:GetObjectType() == "Texture" then
+            if region:GetAtlas() == Overrides.COOLDOWN_VIEWER_OVERLAY_ATLAS then
+                selected[#selected + 1] = region
+            end
+        end
+    end
+    return selected
+end
+
+--- Collects a frame's regions as an array. Guarded on the accessor, since the
+--- icon items' Icon is a Texture (no GetRegions) while bar items nest theirs
+--- in a Frame.
+---@param frame any|nil
+---@return any[]
+local function CollectFrameRegions(frame)
+    if frame == nil or frame.GetRegions == nil then
+        return {}
+    end
+    return { frame:GetRegions() }
+end
+
+--- Cosmetic-only (SetAlpha), so this is safe during combat. Nothing in
+--- Blizzard_CooldownViewer writes alpha on the overlay or the bar background
+--- (the item mixins set icon vertex colors, cooldown data and shown states;
+--- Edit Mode's Opacity setting is frame-level alpha on the viewer, which
+--- multiplies with region alpha), so SetAlpha(0) survives every refresh. Pooled
+--- items keep their regions across release/reacquire, so one write per item
+--- object sticks; the RefreshLayout post-hook covers items acquired later.
+---@param item any|nil
+---@param hidden boolean
+local function ApplyCooldownViewerItemFrame(item, hidden)
+    if item == nil then
+        return
+    end
+    local alpha = hidden and 0 or 1
+    local hosts = { item }
+    -- Bar items keep their icon and overlay inside an Icon subframe; icon items
+    -- carry the overlay directly (their Icon is a Texture, filtered above).
+    if item.Icon ~= nil and item.Icon.GetRegions ~= nil then
+        hosts[2] = item.Icon
+    end
+    for _, host in ipairs(hosts) do
+        for _, region in ipairs(Overrides.SelectCooldownViewerFrameRegions(CollectFrameRegions(host))) do
+            if region.SetAlpha ~= nil then
+                region:SetAlpha(alpha)
+            end
+        end
+    end
+    local bar = item.Bar
+    local barBackground = bar ~= nil and bar.BarBG or nil
+    if barBackground ~= nil and barBackground.SetAlpha ~= nil then
+        barBackground:SetAlpha(alpha)
+    end
+end
+
+---@param viewer any|nil
+---@param hidden boolean
+local function ApplyCooldownViewerItems(viewer, hidden)
+    if viewer == nil or viewer.GetItemFrames == nil then
+        return
+    end
+    for _, item in ipairs(viewer:GetItemFrames()) do
+        ApplyCooldownViewerItemFrame(item, hidden)
+    end
+end
+
+---@param hidden boolean
+local function ApplyCooldownViewerFramesToAll(hidden)
+    for _, name in ipairs(COOLDOWN_VIEWER_FRAME_NAMES) do
+        ApplyCooldownViewerItems(GlobalFrame(name), hidden)
+    end
+end
+
 -- === Unit-frame bar textures (health/mana replacement) ===
 
 local LSM_MEDIA_TYPE = "statusbar"
@@ -1417,6 +1517,18 @@ local function HookBlizzardFrames()
         end
     end)
     HookNameplateLevelUpdates()
+    -- RefreshLayout is the single path that acquires pooled items
+    -- (CooldownViewerMixin:RefreshLayout), so re-asserting after it covers
+    -- every item created or reused after the toggle - in combat too, since the
+    -- writes are cosmetic SetAlpha calls.
+    for _, name in ipairs(COOLDOWN_VIEWER_FRAME_NAMES) do
+        HookFrameMethod(GlobalFrame(name), "RefreshLayout", function(hookedViewer)
+            if db == nil or not db.hideCooldownViewerFrames then
+                return
+            end
+            ApplyCooldownViewerItems(hookedViewer, true)
+        end)
+    end
 end
 
 --- On this client (camelot) the ToT health bar renders a few pixels tall
@@ -1450,7 +1562,7 @@ end
 
 ---@param id string one of Overrides.FEATURES, "petAurasOnTop", "barPadding", "mouseLookSpeed",
 ---"hidePvpIcon", "hideFocusAuras", "hideHitIndicator", "hideGroupIndicator", "hideRestLoop",
----"hideRoleIcon", "hideNameplateLevel", "totBarNudge" or "barTexture"
+---"hideRoleIcon", "hideNameplateLevel", "hideCooldownViewerFrames", "totBarNudge" or "barTexture"
 function Overrides.ApplyFeature(id)
     if db == nil or guard == nil then
         return
@@ -1510,6 +1622,11 @@ function Overrides.ApplyFeature(id)
 
     if id == "hideNameplateLevel" then
         ApplyNameplateLevelToAllPlates(db.hideNameplateLevel == true)
+        return
+    end
+
+    if id == "hideCooldownViewerFrames" then
+        ApplyCooldownViewerFramesToAll(db.hideCooldownViewerFrames == true)
         return
     end
 
@@ -1618,6 +1735,9 @@ function Overrides.ApplyAll()
     end
     if db.hideNameplateLevel then
         ApplyNameplateLevelToAllPlates(true)
+    end
+    if db.hideCooldownViewerFrames then
+        ApplyCooldownViewerFramesToAll(true)
     end
     if db.barPadding.enabled then
         Overrides.ApplyFeature("barPadding")

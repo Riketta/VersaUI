@@ -111,6 +111,38 @@ describe("nameplate level regions", function()
     end)
 end)
 
+describe("cooldown viewer frame regions", function()
+    local function Region(objectType, atlas)
+        return {
+            GetObjectType = function()
+                return objectType
+            end,
+            GetAtlas = function()
+                return atlas
+            end,
+        }
+    end
+
+    it("picks the icon overlay texture by atlas", function()
+        local overlay = Region("Texture", "UI-HUD-CoolDownManager-IconOverlay")
+        local icon = Region("Texture", nil)
+        local selected = Overrides.SelectCooldownViewerFrameRegions({ icon, overlay })
+        assert.equals(1, #selected)
+        assert.equals(overlay, selected[1])
+    end)
+
+    it("ignores mask textures even when they carry an atlas", function()
+        local mask = Region("MaskTexture", "UI-HUD-CoolDownManager-Mask")
+        assert.equals(0, #Overrides.SelectCooldownViewerFrameRegions({ mask }))
+    end)
+
+    it("skips regions without the accessors or with another atlas", function()
+        assert.equals(0, #Overrides.SelectCooldownViewerFrameRegions({ {}, Region("FontString", nil) }))
+        assert.equals(0, #Overrides.SelectCooldownViewerFrameRegions({ Region("Texture", "other") }))
+        assert.equals(0, #Overrides.SelectCooldownViewerFrameRegions({}))
+    end)
+end)
+
 describe("mouse look speed cvar parsing", function()
     it("parses CVar strings into numbers", function()
         assert.equals(Overrides.ParseMouseSpeed("180", 90), 180)

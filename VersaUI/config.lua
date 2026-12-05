@@ -85,6 +85,7 @@ Config.LIMITS = {
 ---@field hideRestLoop boolean
 ---@field hideRoleIcon boolean
 ---@field hideNameplateLevel boolean
+---@field hideCooldownViewerFrames boolean
 ---@field barTexture VersaUIBarTextureSettings
 
 ---@return VersaUIFrameOverrideSettings
@@ -111,6 +112,7 @@ function Config.GetDefaults()
         hideRestLoop = false,
         hideRoleIcon = false,
         hideNameplateLevel = false,
+        hideCooldownViewerFrames = false,
         totBarNudge = true,
         barPadding = { enabled = false, paddingX = 2, paddingY = 2 },
         mouseLookSpeed = { enabled = false, yaw = 60, pitch = 30, originalYaw = nil, originalPitch = nil },
@@ -294,6 +296,9 @@ function Config.Normalize(db)
     if db.hideNameplateLevel == nil then
         db.hideNameplateLevel = false
     end
+    if db.hideCooldownViewerFrames == nil then
+        db.hideCooldownViewerFrames = false
+    end
     if db.totBarNudge == nil then
         db.totBarNudge = true
     end
@@ -338,6 +343,7 @@ function Config.Normalize(db)
     db.hideRestLoop = (db.hideRestLoop == true)
     db.hideRoleIcon = (db.hideRoleIcon == true)
     db.hideNameplateLevel = (db.hideNameplateLevel == true)
+    db.hideCooldownViewerFrames = (db.hideCooldownViewerFrames == true)
     db.totBarNudge = (db.totBarNudge == true)
     Config.NormalizePaddingOverride(db.barPadding)
     Config.NormalizeMouseLookSpeed(db.mouseLookSpeed)

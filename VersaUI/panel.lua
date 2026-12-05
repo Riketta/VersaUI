@@ -260,7 +260,7 @@ local function CreateWindow()
     frame = CreateFrame("Frame", "VersaUIOverridesPanel", UIParent, "BasicFrameTemplateWithInset")
     -- Height derives from the feature row count (36px per row) plus the fixed
     -- toggles/padding/mouse/notes sections, so adding rows can't overflow again.
-    frame:SetSize(520, 860 + #FRAME_FEATURES * 36)
+    frame:SetSize(520, 890 + #FRAME_FEATURES * 36)
     frame:SetPoint("CENTER")
     frame:SetMovable(true)
     frame:EnableMouse(true)
@@ -368,6 +368,14 @@ local function CreateWindow()
     hideNameplateLevel:SetScript("OnClick", function(self)
         db.hideNameplateLevel = (self:GetChecked() == true)
         apply("hideNameplateLevel")
+    end)
+    y = y - 30
+
+    local hideCooldownViewerFrames = CreateToggleRow("Transparent cooldown viewer frames", y)
+    hideCooldownViewerFrames:SetChecked(db.hideCooldownViewerFrames == true)
+    hideCooldownViewerFrames:SetScript("OnClick", function(self)
+        db.hideCooldownViewerFrames = (self:GetChecked() == true)
+        apply("hideCooldownViewerFrames")
     end)
     y = y - 44
 
